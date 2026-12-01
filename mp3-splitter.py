@@ -4,13 +4,6 @@ import numpy as np
 import matplotlib.pyplot as plt
 from matplotlib.axes import Axes
 
-# User input
-INPUT_TIME = 6*60+5 # seconds
-INPUT_DURATION = 16 # seconds
-INPUT_RMS = 500     # samples - for calculating moving average
-INPUT_THRESHOLD = -60  # dB
-INPUT_MINIMUM_LENGTH = 1/10 # seconds
-
 class AudioSplitter:
     """
     Splits an mp3 audio file containing speech into a number of individual mp3 chunks. Splits are optimized for silent intervals between words.
@@ -24,28 +17,36 @@ class AudioSplitter:
         self.audio, self.sample_rate = sf.read(self.file_path)
         self.length = len(self.audio) / self.sample_rate # length of audio file in seconds
 
-def split_audio(file_path: str|Path, *, num_chunks: int|None=None, max_chunk_duration: float|None=None, time_start: float=0, time_end: float|None=None, SILENCE_THRESHOLD: float=-60, RMS_MOVING_AVG: int|None=None, MIN_SILENCE_DURATION: float=1/10):
+def split_audio(file_path: str|Path, *, num_chunks: int|None=None, max_chunk_duration: float|None=None, time_start: float=0, time_end: float|None=None, SILENCE_THRESHOLD: float=-60, MIN_SILENCE_DURATION: float=1/10, RMS_MOVING_AVG: int|None=None, dBFS_FLOOR: float=-120):
     """
     Splits an mp3 audio file containing speech into a number of individual mp3 chunks. Splits are optimized for silent intervals between words. The mp3 file may be trimmed to an audio slice prior to splitting.
     
     Args:
-        num_chunks: Number of individual chunks. Integer value.
+        num_chunks: Number of individual chunks. Integer value. Must be at least 2.
         max_chunk_duration: Maximum duration of each chunk. Float value in seconds.
         
         time_start: Start time of trimmed audio slice. Float value in seconds.
         time_end: End time of trimmed audio slice. Float value in seconds.
 
-        SILENCE_THRESHOLD: Definition of max sound intensity for silent periods. Float value in decibel (dB).
-        RMS_MOVING_AVG: Number of samples used for moving average when calculating root mean square (rms). Integer value defaulting to sample_rate/100.
+        SILENCE_THRESHOLD: Definition of max sound intensity for silent periods. Float value in digital signal amplitude defaulting to -60 dBFS (decibels relative to full scale).
         MIN_SILENCE_DURATION: Minimum duration of silence that will be considered for potential splitting. Float value in seconds defaulting to 1/10.
+        RMS_MOVING_AVG: Number of samples used for moving average when calculating root mean square (rms). Integer value defaulting to sample_rate/100.
+        dBFS_FLOOR: The minimum RMS amplitude used to prevent log10(0) when converting to dBFS. Float value in digital signal amplitude defaulting to -120 dBFS (decibels relative to full scale).
 
     Returns: 
         bingo bongo
     """
-    audio, sample_rate = _load_file(file_path)
+    if (num_chunks is None) and (max_chunk_duration is None):
+        raise ValueError('Either num_chunks or max_chunk_duration must be specified.')
     
+    if (num_chunks is not None) and (num_chunks<=1):
+        raise ValueError('Value of num_chunks must be at least 2.')
+
+    audio, sample_rate = _load_file(file_path)
+    # TODO: add check for max_chunk_duration < audio_duration
+
     # trim and convert to dB
-    audio_slice_rms, audio_slice_dB, t_slice = _process_audio(audio, sample_rate, time_start, time_end, RMS_MOVING_AVG) # trim and convert to dB
+    audio_slice_rms, audio_slice_dBFS, t_slice = _process_audio(audio, sample_rate, time_start, time_end, RMS_MOVING_AVG, dBFS_FLOOR) # trim and convert to dB
 
     # TODO: find all periods below silence threshold
 
@@ -58,8 +59,7 @@ def split_audio(file_path: str|Path, *, num_chunks: int|None=None, max_chunk_dur
     # TODO: add short beep at each split
 
     # TODO: split and output mp3 chunks
-    
-    ...
+    return
 
 def _load_file(file_path: str|Path):
     audio, sample_rate = sf.read(file_path)
@@ -68,7 +68,7 @@ def _load_file(file_path: str|Path):
     _print_duration(audio_duration, sample_rate)
     return audio, sample_rate
 
-def _process_audio(audio: sf.AudioData|sf.AudioData_2d, sample_rate: int, time_start: float=0, time_end: float|None=None, RMS_MOVING_AVG: int|None=None):
+def _process_audio(audio: sf.AudioData|sf.AudioData_2d, sample_rate: int, time_start: float=0, time_end: float|None=None, RMS_MOVING_AVG: int|None=None, dBFS_FLOOR: float=-120):
     if RMS_MOVING_AVG is None:
             RMS_MOVING_AVG = round(sample_rate / 100)
 
@@ -77,10 +77,10 @@ def _process_audio(audio: sf.AudioData|sf.AudioData_2d, sample_rate: int, time_s
         idx_end = len(audio)
         time_end = idx_end / sample_rate
     else:
-        idx_end = time_end * sample_rate
+        idx_end = int(time_end * sample_rate)
         if idx_end > len(audio):
             idx_end = len(audio)
-    idx_start = time_start * sample_rate
+    idx_start = int(time_start * sample_rate)
     slice_duration = time_end - time_start # duration of audio slice in seconds
 
     audio_slice = audio.T[0,idx_start:idx_end]
@@ -92,18 +92,32 @@ def _process_audio(audio: sf.AudioData|sf.AudioData_2d, sample_rate: int, time_s
 
     # calculate moving RMS envelope of the audio signal and convert amplitude to decibel (dB)
     audio_slice_rms =  np.sqrt(np.convolve(audio_slice**2, np.ones(RMS_MOVING_AVG)/RMS_MOVING_AVG, mode="same"))
-    audio_slice_dB = 20 * np.log10(audio_slice_rms) # convert amplitude to decibel (dB)
-    return audio_slice_rms, audio_slice_dB, t_slice
+    audio_slice_dBFS = 20 * np.log10(np.maximum(audio_slice_rms, 10**(dBFS_FLOOR / 20))) # convert amplitude to decibel (dBFS)
+    return audio_slice_rms, audio_slice_dBFS, t_slice
 
 def _print_duration(audio_duration, sample_rate: int) -> None:
     # TODO: add logic for print when duration < 1 sec and when duration > 60 min
-    print(f'{np.round(audio_duration, decimals=2)} seconds ({np.floor(audio_duration/60):.0f} min {round(audio_duration%60, ndigits=1)} sec)\nSample rate:', sample_rate, 'Hz')
-    
+    print(f'{np.round(audio_duration, decimals=1)} seconds ({np.floor(audio_duration/60):.0f} min {round(audio_duration%60, ndigits=1)} sec)\nSample rate:', sample_rate, 'Hz')
+
+def main():
+    mp3file = 'Millionærklubben 2025-01-15 Er kvantecomputere investorernes næste yndlingstema.mp3'
+    split_audio(mp3file, num_chunks=2)
+
+if __name__ == "__main__":
+    main()
+
 ###############################################################
 # OLD CODE BELOW THIS POINT
 ###############################################################
 
-def main():
+# User input
+INPUT_TIME = 6*60+5 # seconds
+INPUT_DURATION = 16 # seconds
+INPUT_RMS = 500     # samples - for calculating moving average
+INPUT_THRESHOLD = -60  # dB
+INPUT_MINIMUM_LENGTH = 1/10 # seconds
+
+def main_old():
     # Import and read ---------------------------
     audio, samplerate = sf.read('Millionærklubben 2025-01-15 Er kvantecomputere investorernes næste yndlingstema.mp3')
 
@@ -183,6 +197,3 @@ def audio_split_calc(split_idxs, split_lengths, max_chunk_length, max_chunks):
     # step 1: is it possible to divide into chunks with specified max length?
     # step 2: score splits after lengths and least number of chunks
     ...
-
-if __name__ == "__main__":
-    main()

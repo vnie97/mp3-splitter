@@ -43,10 +43,12 @@ def split_audio(file_path: str|Path, *, num_chunks: int|None=None, max_chunk_dur
         raise ValueError('Value of num_chunks must be at least 2.')
 
     audio, sample_rate = _load_file(file_path)
-    # TODO: add check for max_chunk_duration < audio_duration
+    audio_duration = len(audio) / sample_rate
+    if (max_chunk_duration is not None) and (max_chunk_duration >= audio_duration):
+        raise ValueError(f'max_chunk_duration={max_chunk_duration}. Value must be less than audio_duration={audio_duration}.')
 
     # trim and convert to dB
-    audio_slice_rms, audio_slice_dBFS, t_slice = _process_audio(audio, sample_rate, time_start, time_end, RMS_MOVING_AVG, dBFS_FLOOR) # trim and convert to dB
+    audio_slice_rms, audio_slice_dBFS, t_slice = _process_audio(audio, sample_rate, time_start=time_start, time_end=time_end, RMS_MOVING_AVG=RMS_MOVING_AVG, dBFS_FLOOR=dBFS_FLOOR) # trim and convert to dB
 
     # TODO: find all periods below silence threshold
 
@@ -59,6 +61,8 @@ def split_audio(file_path: str|Path, *, num_chunks: int|None=None, max_chunk_dur
     # TODO: add short beep at each split
 
     # TODO: split and output mp3 chunks
+
+    print("I've arrived at the bottom.")
     return
 
 def _load_file(file_path: str|Path):
@@ -68,7 +72,7 @@ def _load_file(file_path: str|Path):
     _print_duration(audio_duration, sample_rate)
     return audio, sample_rate
 
-def _process_audio(audio: sf.AudioData|sf.AudioData_2d, sample_rate: int, time_start: float=0, time_end: float|None=None, RMS_MOVING_AVG: int|None=None, dBFS_FLOOR: float=-120):
+def _process_audio(audio: sf.AudioData|sf.AudioData_2d, sample_rate: int, *, time_start: float, time_end: float|None=None, RMS_MOVING_AVG: int|None=None, dBFS_FLOOR: float):
     if RMS_MOVING_AVG is None:
             RMS_MOVING_AVG = round(sample_rate / 100)
 
@@ -80,6 +84,8 @@ def _process_audio(audio: sf.AudioData|sf.AudioData_2d, sample_rate: int, time_s
         idx_end = int(time_end * sample_rate)
         if idx_end > len(audio):
             idx_end = len(audio)
+    
+    # TODO: add check that time_start and time_end does not exceed duration of audio length
     idx_start = int(time_start * sample_rate)
     slice_duration = time_end - time_start # duration of audio slice in seconds
 
@@ -99,9 +105,12 @@ def _print_duration(audio_duration, sample_rate: int) -> None:
     # TODO: add logic for print when duration < 1 sec and when duration > 60 min
     print(f'{np.round(audio_duration, decimals=1)} seconds ({np.floor(audio_duration/60):.0f} min {round(audio_duration%60, ndigits=1)} sec)\nSample rate:', sample_rate, 'Hz')
 
+def _count_below_threshold():
+    ...
+
 def main():
-    mp3file = 'Millionærklubben 2025-01-15 Er kvantecomputere investorernes næste yndlingstema.mp3'
-    split_audio(mp3file, num_chunks=2)
+    mp3_file = 'Millionærklubben 2025-01-15 Er kvantecomputere investorernes næste yndlingstema.mp3'
+    split_audio(mp3_file, num_chunks=2)
 
 if __name__ == "__main__":
     main()

@@ -4,19 +4,6 @@ import numpy as np
 import matplotlib.pyplot as plt
 from matplotlib.axes import Axes
 
-class AudioSplitter:
-    """
-    Splits an mp3 audio file containing speech into a number of individual mp3 chunks. Splits are optimized for silent intervals between words.
-    
-    Args:
-        num_chunks: Number of individual chunks. Integer value.
-        max_chunk_duration: Maximum duration of each chunk. Float value in seconds.
-    """
-    def __init__(self, file_path: str|Path, *, num_chunks: int|None=None, max_chunk_duration: float|None=None):
-        self.file_path = file_path
-        self.audio, self.sample_rate = sf.read(self.file_path)
-        self.length = len(self.audio) / self.sample_rate # length of audio file in seconds
-
 def split_audio(file_path: str|Path, *, num_chunks: int|None=None, max_chunk_duration: float|None=None, time_start: float=0, time_end: float|None=None, SILENCE_THRESHOLD: float=-60, SILENCE_MIN_DURATION: float=0.15, RMS_MOVING_AVG: int|None=None, dBFS_FLOOR: float=-120):
     """
     Splits an mp3 audio file containing speech into a number of individual mp3 chunks. Splits are optimized for silent intervals between words. The mp3 file may be trimmed to an audio slice prior to splitting.
@@ -32,7 +19,6 @@ def split_audio(file_path: str|Path, *, num_chunks: int|None=None, max_chunk_dur
         SILENCE_MIN_DURATION: Minimum duration of silence that will be considered for potential splitting. Float value in seconds defaulting to 0.15.
         RMS_MOVING_AVG: Number of samples used for moving average when calculating root mean square (rms). Integer value defaulting to sample_rate/100.
         dBFS_FLOOR: The minimum RMS amplitude used to prevent log10(0) when converting to dBFS. Float value in digital signal amplitude defaulting to -120 dBFS (decibels relative to full scale).
-        TODO: add bool switch 'show_output_prints'
 
     Returns: 
         bingo bongo
@@ -46,7 +32,7 @@ def split_audio(file_path: str|Path, *, num_chunks: int|None=None, max_chunk_dur
     audio, sample_rate = _load_file(file_path)
     audio_duration = len(audio) / sample_rate
     if (max_chunk_duration is not None) and (max_chunk_duration >= audio_duration):
-        raise ValueError(f'max_chunk_duration={max_chunk_duration}. Value must be less than audio_duration={audio_duration}.')
+        raise ValueError(f'{max_chunk_duration=}. Value must be less than {audio_duration=}.')
 
     # trim and convert to dB
     audio_slice_dBFS, t_slice = _process_audio(audio, sample_rate, time_start=time_start, time_end=time_end, RMS_MOVING_AVG=RMS_MOVING_AVG, dBFS_FLOOR=dBFS_FLOOR) # trim and convert to dB
@@ -56,13 +42,7 @@ def split_audio(file_path: str|Path, *, num_chunks: int|None=None, max_chunk_dur
     silence_starts, silence_lengths = _count_below_threshold(audio_slice_dBFS, SILENCE_THRESHOLD, silence_min_duration_idxs)
     print(f"---------------------------------\nNumber of potential splits: {len(silence_starts)}")
 
-    # TODO: add plot --> CLASS
-
     # TODO: implement splitter algorithms
-
-    # TODO: adjust obtained splits --> CLASS
-
-    # TODO: add short beep at each split --> CLASS
 
     # TODO: split and output mp3 chunks
 
@@ -72,42 +52,45 @@ def split_audio(file_path: str|Path, *, num_chunks: int|None=None, max_chunk_dur
 def _load_file(file_path: str|Path):
     audio, sample_rate = sf.read(file_path)
     audio_duration = len(audio) / sample_rate # duration of audio file in seconds
-    print("---------------------------------\nDuration of mp3 file:") #{np.round(audio_duration, decimals=2)} seconds ({np.floor(audio_duration/60):.0f} min {round(audio_duration%60, ndigits=1)} sec)\nSample rate:', sample_rate, 'Hz')
-    _print_duration(audio_duration, sample_rate)
+    print("Audio sample rate:", sample_rate, "Hz")
+    _print_duration(audio_duration, "Duration of mp3 file: ")
     return audio, sample_rate
 
 def _process_audio(audio: sf.AudioData|sf.AudioData_2d, sample_rate: int, *, time_start: float, time_end: float|None=None, RMS_MOVING_AVG: int|None=None, dBFS_FLOOR: float):
     if RMS_MOVING_AVG is None:
             RMS_MOVING_AVG = round(sample_rate / 100)
-
+    
     # trim audio and convert to ndarray
-    if time_end is None:
+    audio_duration = len(audio) / sample_rate
+    if (time_end is None):
+        time_end = audio_duration
+
+    if not (0 <= time_start < time_end <= audio_duration):
+        raise ValueError(f"Input must meet the following criteria:\n0 <= time_start < time_end <= audio_duration\n0 <= {time_start} < {time_end} <= {audio_duration}")
+
+    idx_start = int(time_start * sample_rate)
+    if time_end == audio_duration:
         idx_end = len(audio)
-        time_end = idx_end / sample_rate
     else:
         idx_end = int(time_end * sample_rate)
-        if idx_end > len(audio):
-            idx_end = len(audio)
-    
-    # TODO: add check that time_start and time_end does not exceed duration of audio length
-    idx_start = int(time_start * sample_rate)
-    slice_duration = time_end - time_start # duration of audio slice in seconds
 
+    if idx_start >= idx_end:
+        raise ValueError(f"Audio interval too short after integer conversion of indices: {idx_start=}, {idx_end=}")
+
+    slice_duration = time_end - time_start # duration of audio slice in seconds
     audio_slice = audio.T[0,idx_start:idx_end]
     t_slice = np.linspace(0, slice_duration, len(audio_slice))
 
-    if idx_start != 0 and idx_end != len(audio):
-            print("Duration of trimmed mp3 file:")
-            _print_duration(slice_duration, sample_rate)
+    if (idx_start != 0) or (idx_end != len(audio)):
+        _print_duration(slice_duration, "---------------------------------\nDuration of trimmed mp3 file: ")
 
     # calculate moving RMS envelope of the audio signal and convert amplitude to decibel (dB)
     audio_slice_rms =  np.sqrt(np.convolve(audio_slice**2, np.ones(RMS_MOVING_AVG)/RMS_MOVING_AVG, mode="same"))
     audio_slice_dBFS = 20 * np.log10(np.maximum(audio_slice_rms, 10**(dBFS_FLOOR / 20))) # convert amplitude to decibel (dBFS)
     return audio_slice_dBFS, t_slice #, audio_slice_rms
 
-def _print_duration(audio_duration, sample_rate: int) -> None:
-    # TODO: add logic for print when duration < 1 sec and when duration > 60 min
-    print(f'{np.round(audio_duration, decimals=1)} seconds ({np.floor(audio_duration/60):.0f} min {round(audio_duration%60, ndigits=1)} sec)\nSample rate:', sample_rate, 'Hz')
+def _print_duration(audio_duration, start_text: str = "") -> None:  
+    print(f'{start_text}{np.floor(audio_duration/(60*60)):.0f}hr {np.floor(audio_duration/60):.0f}min {round(audio_duration%60, ndigits=1)}sec (={np.round(audio_duration, decimals=1)} seconds)')
 
 def _count_below_threshold(data: np.ndarray, threshold: float, min_length: int = 1):
     """
@@ -119,7 +102,7 @@ def _count_below_threshold(data: np.ndarray, threshold: float, min_length: int =
         min_length: Minimum length of segments (i.e. number of consecutive datapoints below threshold). Integer value defaulting to 1.
     
     Returns:
-        segment_starts: Numpy array containing of starting indices for segments below threshold exceeding the minimum length.
+        segment_starts: Numpy array containing of starting indices for segments below threshold exceeding the minimum segment length.
         segment_lengths: Numpy array containing containing number of consecutive datapoints below threshold for each corresponding segment. 
     """
     is_below_threshold = data <= threshold # list of bool to find the values below the threshold
@@ -143,6 +126,27 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+class AudioSplitter:
+    """
+    Splits an mp3 audio file containing speech into a number of individual mp3 chunks. Splits are optimized for silent intervals between words.
+    
+    Args:
+        num_chunks: Number of individual chunks. Integer value.
+        max_chunk_duration: Maximum duration of each chunk. Float value in seconds.
+    """
+    def __init__(self, file_path: str|Path, *, num_chunks: int|None=None, max_chunk_duration: float|None=None):
+        self.file_path = file_path
+        self.audio, self.sample_rate = sf.read(self.file_path)
+        self.length = len(self.audio) / self.sample_rate # length of audio file in seconds
+        # add option of manually changing inputs
+
+    def plot(self):
+        ...
+
+    def preview_audio(self): # add short beep at each split
+        ...
+
 
 ###############################################################
 # OLD CODE BELOW THIS POINT

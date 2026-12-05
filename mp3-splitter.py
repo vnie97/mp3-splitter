@@ -4,14 +4,14 @@ import numpy as np
 import matplotlib.pyplot as plt
 from matplotlib.axes import Axes
 
-def split_audio(file_path: str|Path, *, num_chunks: int|None=None, max_chunk_duration: float|None=None, time_start: float=0, time_end: float|None=None, SILENCE_THRESHOLD: float=-60, SILENCE_MIN_DURATION: float=0.15, RMS_MOVING_AVG: int|None=None, dBFS_FLOOR: float=-120):
+def split_audio(file_path: str|Path, *, max_chunk_duration: float|None=None, num_chunks: int|None=None, time_start: float=0, time_end: float|None=None, SILENCE_THRESHOLD: float=-60, SILENCE_MIN_DURATION: float=0.15, RMS_MOVING_AVG: int|None=None, dBFS_FLOOR: float=-120):
     """
     Splits an mp3 audio file containing speech into a number of individual mp3 chunks. Splits are optimized for silent intervals between words. The mp3 file may be trimmed to an audio slice prior to splitting.
     
     Args:
-        num_chunks: Number of individual chunks. Integer value. Must be at least 2.
         max_chunk_duration: Maximum duration of each chunk. Float value in seconds.
-        
+        num_chunks: Number of maximum individual chunks. Integer value.
+                
         time_start: Start time of trimmed audio slice. Float value in seconds.
         time_end: End time of trimmed audio slice. Float value in seconds.
 
@@ -23,19 +23,20 @@ def split_audio(file_path: str|Path, *, num_chunks: int|None=None, max_chunk_dur
     Returns: 
         bingo bongo
     """
-    if (num_chunks is None) and (max_chunk_duration is None):
-        raise ValueError('Either num_chunks or max_chunk_duration must be specified.')
+    if (max_chunk_duration is None) and (num_chunks is None):
+        raise ValueError('Either max_chunk_duration or num_chunks must be specified.')
     
     if (num_chunks is not None) and (num_chunks<=1):
-        raise ValueError('Value of num_chunks must be at least 2.')
+        raise ValueError('If num_chunks is specified, the value must be at least 2.')
 
+    # unpack audio file
     audio, sample_rate = _load_file(file_path)
-    audio_duration = len(audio) / sample_rate
+
+    # trim and convert audio signal to dBFS
+    audio_slice_dBFS, t_slice = _process_audio(audio, sample_rate, time_start=time_start, time_end=time_end, RMS_MOVING_AVG=RMS_MOVING_AVG, dBFS_FLOOR=dBFS_FLOOR) # trim and convert to dB
+    audio_duration = len(audio_slice_dBFS) / sample_rate
     if (max_chunk_duration is not None) and (max_chunk_duration >= audio_duration):
         raise ValueError(f'{max_chunk_duration=}. Value must be less than {audio_duration=}.')
-
-    # trim and convert to dB
-    audio_slice_dBFS, t_slice = _process_audio(audio, sample_rate, time_start=time_start, time_end=time_end, RMS_MOVING_AVG=RMS_MOVING_AVG, dBFS_FLOOR=dBFS_FLOOR) # trim and convert to dB
 
     # find all periods below silence threshold
     silence_min_duration_idxs = int(SILENCE_MIN_DURATION*sample_rate)
@@ -78,7 +79,10 @@ def _process_audio(audio: sf.AudioData|sf.AudioData_2d, sample_rate: int, *, tim
         raise ValueError(f"Audio interval too short after integer conversion of indices: {idx_start=}, {idx_end=}")
 
     slice_duration = time_end - time_start # duration of audio slice in seconds
-    audio_slice = audio.T[0,idx_start:idx_end]
+    if audio.ndim == 1:
+        audio_slice = audio.T[idx_start:idx_end]
+    else:
+        audio_slice = audio.T[0,idx_start:idx_end]
     t_slice = np.linspace(0, slice_duration, len(audio_slice))
 
     if (idx_start != 0) or (idx_end != len(audio)):
@@ -105,7 +109,7 @@ def _count_below_threshold(data: np.ndarray, threshold: float, min_length: int =
         segment_starts: Numpy array containing of starting indices for segments below threshold exceeding the minimum segment length.
         segment_lengths: Numpy array containing containing number of consecutive datapoints below threshold for each corresponding segment. 
     """
-    is_below_threshold = data <= threshold # list of bool to find the values below the threshold
+    is_below_threshold = data <= threshold # list of bool to find the values below or exactly at the threshold
     transitions = is_below_threshold[1:] != is_below_threshold[:-1] # find all transitions in bool value changes (True -> False and vice versa)
     transitions_with_markers = np.concat([[is_below_threshold[0]], transitions, [is_below_threshold[-1]]]) # add start and end markers in order to calculate the difference in indices; if the first value is "False", a null marker is inserted
     transition_indices = np.flatnonzero(transitions_with_markers) # returns the indices of all bool value transitions; now the first index will always be the start of a run of True values

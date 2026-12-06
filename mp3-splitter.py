@@ -6,22 +6,25 @@ from matplotlib.axes import Axes
 
 def split_audio(file_path: str|Path, *, max_chunk_duration: float|None=None, num_chunks: int|None=None, time_start: float=0, time_end: float|None=None, SILENCE_THRESHOLD: float=-60, SILENCE_MIN_DURATION: float=0.15, RMS_MOVING_AVG: int|None=None, dBFS_FLOOR: float=-120):
     """
-    Splits an mp3 audio file containing speech into a number of individual mp3 chunks. Splits are optimized for silent intervals between words. The mp3 file may be trimmed to an audio slice prior to splitting.
+    Splits an mp3 audio file containing speech into a number of individual mp3 chunks. The splits are optimized to avoid splitting during a word. The user may trim the mp3 file prior to splitting.
     
     Args:
         max_chunk_duration: Maximum duration of each chunk. Float value in seconds.
-        num_chunks: Number of maximum individual chunks. Integer value.
+        num_chunks: Number of maximum individual chunks. Integer value. If the value specified here is less than what is required due to the value of max_chunk_duration, the latter overrules.
                 
         time_start: Start time of trimmed audio slice. Float value in seconds.
         time_end: End time of trimmed audio slice. Float value in seconds.
+        TODO: add prefix to output files
 
-        SILENCE_THRESHOLD: Definition of max sound intensity for silent periods. Float value in digital signal amplitude defaulting to -60 dBFS (decibels relative to full scale).
+        SILENCE_THRESHOLD: Definition of max sound intensity for silent periods. Float value in decibels relative to full scale defaulting to -60 dBFS.
         SILENCE_MIN_DURATION: Minimum duration of silence that will be considered for potential splitting. Float value in seconds defaulting to 0.15.
         RMS_MOVING_AVG: Number of samples used for moving average when calculating root mean square (rms). Integer value defaulting to sample_rate/100.
-        dBFS_FLOOR: The minimum RMS amplitude used to prevent log10(0) when converting to dBFS. Float value in digital signal amplitude defaulting to -120 dBFS (decibels relative to full scale).
+        dBFS_FLOOR: The minimum RMS amplitude used to prevent log10(0) when converting digital audio signal to dBFS. Float value in decibels relative to full scale defaulting to -120 dBFS.
 
+        TODO: add algorithm parameters here
+        
     Returns: 
-        bingo bongo
+        Individual chunks of mp3 files numbered as "_1", "_2", etc.
     """
     if (max_chunk_duration is None) and (num_chunks is None):
         raise ValueError('Either max_chunk_duration or num_chunks must be specified.')
